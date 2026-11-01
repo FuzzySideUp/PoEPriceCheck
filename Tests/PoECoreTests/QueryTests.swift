@@ -175,3 +175,49 @@ final class AnointTests: XCTestCase {
         XCTAssertTrue(id.hasPrefix("enchant.stat_2954116742|"), id)
     }
 }
+
+final class ThinMarketTests: XCTestCase {
+    func price(_ divine: Double, volume: Double?, category: String = "Runes") -> NinjaPrice {
+        NinjaPrice(name: "x", baseType: nil, divine: divine, volume: volume, category: category, corrupted: false)
+    }
+
+    func testThinExchangePrices() {
+        // Craiceann's Rune of Warding, Runes of Aldur: 0.5 div from 0.1667 div of volume (about one trade).
+        XCTAssertTrue(price(0.5, volume: 0.1667).isThin)
+        XCTAssertEqual(price(0.5, volume: 0.1667).approxTrades, 0)
+        XCTAssertTrue(price(0.25, volume: 0.04).isThin)
+        // Busy items are fine.
+        XCTAssertFalse(price(0.0084, volume: 40).isThin)
+        XCTAssertFalse(price(1, volume: 600).isThin)
+        XCTAssertTrue(price(1, volume: nil).isThin)
+    }
+
+    func testThinUniques() {
+        XCTAssertTrue(price(3, volume: 2, category: "UniqueArmours").isThin)
+        XCTAssertFalse(price(3, volume: 40, category: "UniqueArmours").isThin)
+    }
+}
+
+final class CurrentLeagueTests: XCTestCase {
+    /// Trimmed from poe.ninja's PoE 2 index-state on 2026-11-01: the previous league is the `indexed` one.
+    func testNewestLeagueWins() throws {
+        let json = """
+        {"economyLeagues": [
+          {"name": "Forbidden Rites", "hardcore": false, "indexed": false},
+          {"name": "Runes of Aldur", "hardcore": false, "indexed": true},
+          {"name": "HC Forbidden Rites", "hardcore": true, "indexed": false},
+          {"name": "Standard", "hardcore": false, "indexed": false}],
+         "snapshotVersions": [
+          {"name": "Forbidden Rites", "timeMachineLabels": ["hour-6", "week-8", "day-3"]},
+          {"name": "Runes of Aldur", "timeMachineLabels": ["week-21", "week-3"]},
+          {"name": "Standard", "timeMachineLabels": ["week-1"]}]}
+        """
+        XCTAssertEqual(try NinjaClient.currentLeague(indexState: Data(json.utf8)), "Forbidden Rites")
+    }
+
+    /// PoE 1: no hardcore flags, no history: first softcore non-Standard league.
+    func testListOrderFallback() throws {
+        let json = #"{"economyLeagues": [{"name": "Hardcore Allflame"}, {"name": "Allflame"}, {"name": "Standard"}]}"#
+        XCTAssertEqual(try NinjaClient.currentLeague(indexState: Data(json.utf8)), "Allflame")
+    }
+}

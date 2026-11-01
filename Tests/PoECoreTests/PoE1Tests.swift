@@ -266,3 +266,18 @@ enum PoE1Lines {
         return lines
     }
 }
+
+final class LeagueDetectionTests: XCTestCase {
+    let known = ["Runes of Aldur", "Forbidden Rites", "Standard", "Hardcore"]
+
+    func testAreaOverlay() {
+        XCTAssertEqual(TooltipReader.detectLeague(in: [OCRLine(text: "Runes of Aldur League")], known: known), "Runes of Aldur")
+        XCTAssertEqual(TooltipReader.detectLeague(in: [OCRLine(text: "Standara League")], known: known), "Standard")
+    }
+
+    /// The league chooser lists several leagues: none of them is "the" league.
+    func testLeagueListIsIgnored() {
+        let lines = ["Standara League", "Forbidden Rites League", "Standard League", "Runes of Aldur League"].map { OCRLine(text: $0) }
+        XCTAssertNil(TooltipReader.detectLeague(in: lines, known: known))
+    }
+}

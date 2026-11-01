@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// Floating, non-activating panel that sits above a fullscreen GeForce NOW window.
+/// Floating, non-activating panel that sits above a fullscreen game (GeForce NOW, or PoE under CrossOver).
 /// It never becomes key, so keyboard input keeps going to the game.
 final class ResultPanel: NSPanel {
     private let hosting: FirstMouseHostingView<PanelView>
@@ -19,7 +19,9 @@ final class ResultPanel: NSPanel {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 430, height: 200),
                    styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
         isFloatingPanel = true
-        level = .popUpMenu
+        // Above the shielding window a fullscreen game puts over a captured display (exclusive fullscreen under
+        // CrossOver changes the display mode), or the panel would be hidden behind it.
+        level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()) + 1)
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         hidesOnDeactivate = false
         isOpaque = false

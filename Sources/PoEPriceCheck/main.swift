@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hotKey: HotKey?
     private var keyTap: KeyTap?
     private var keyTapRetry: Timer?
+    /// The hotkey, cached for the key tap (it checks every key press).
+    private var combo = Settings.hotKey
     private var lastFire = Date.distantPast
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -38,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         registerHotKey()
         installKeyTap()
-        Log.info("launch: permission=\(ScreenCapturer.hasPermission) inputMonitoring=\(KeyTap.hasPermission) keyTap=\(keyTap != nil) hotkey=\(Settings.hotKey.title) registered=\(hotKey != nil) screens=\(NSScreen.screens.map { "\($0.frame) x\($0.backingScaleFactor)" })")
+        Log.info("launch: permission=\(ScreenCapturer.hasPermission) inputMonitoring=\(KeyTap.hasPermission) keyTap=\(keyTap != nil) swallowsHotkey=\(keyTap?.isActive ?? false) hotkey=\(Settings.hotKey.title) registered=\(hotKey != nil) screens=\(NSScreen.screens.map { "\($0.frame) x\($0.backingScaleFactor)" })")
         if !ScreenCapturer.hasPermission { ScreenCapturer.requestPermission() }
         // Dev hook: trigger a check without touching the keyboard.
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(remoteCheck),
@@ -59,10 +61,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.trigger()
     }
 
-    /// Key tap for when another app grabs the keyboard (GeForce NOW in Chrome fullscreen).
+    /// Key tap for when another app grabs the keyboard (GeForce NOW in Chrome fullscreen, games under CrossOver).
     private func installKeyTap() {
         if !KeyTap.hasPermission { KeyTap.requestPermission() }
-        keyTap = KeyTap { [weak self] code, flags in
+        keyTap = nil
+        keyTap = KeyTap(shouldSwallow: { [weak self] code, flags in
+            MainActor.assumeIsolated { self.map { KeyTap.matches($0.combo, keyCode: code, flags: flags) } ?? false }
+        }) { [weak self] code, flags in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if KeyTap.matches(Settings.hotKey, keyCode: code, flags: flags) {
@@ -72,22 +77,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         }
-        // Permission may be granted later: keep trying quietly.
-        if keyTap == nil, keyTapRetry == nil {
+        // Permissions may be granted later (Input Monitoring to listen, Accessibility to swallow ⌃D): keep checking.
+        if keyTapRetry == nil, keyTap == nil || keyTap?.isActive == false {
             keyTapRetry = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, self.keyTap == nil else { return }
-                    if KeyTap.hasPermission {
+                    guard let self else { return }
+                    let upgrade = (self.keyTap == nil && KeyTap.hasPermission) || (self.keyTap?.isActive == false && KeyTap.canSwallow)
+                    if upgrade {
                         self.installKeyTap()
-                        Log.info("key tap installed after permission grant: \(self.keyTap != nil)")
-                        if self.keyTap != nil { self.keyTapRetry?.invalidate(); self.keyTapRetry = nil }
+                        Log.info("key tap reinstalled after permission grant: installed=\(self.keyTap != nil) swallowsHotkey=\(self.keyTap?.isActive ?? false)")
                     }
+                    if self.keyTap?.isActive == true { self.keyTapRetry?.invalidate(); self.keyTapRetry = nil }
                 }
             }
         }
     }
 
     private func registerHotKey() {
+        combo = Settings.hotKey
         hotKey = nil
         hotKey = HotKey(Settings.hotKey) { [weak self] in self?.fire("carbon") }
         if hotKey == nil {
@@ -111,6 +118,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if keyTap == nil {
             let p = NSMenuItem(title: "⚠︎ Allow Input Monitoring (hotkey in Chrome fullscreen)…", action: #selector(openInputMonitoring), keyEquivalent: "")
+            p.target = self
+            menu.addItem(p)
+        } else if keyTap?.isActive == false {
+            let p = NSMenuItem(title: "Allow Accessibility (stop \(Settings.hotKey.title) reaching the game)…", action: #selector(openAccessibility), keyEquivalent: "")
             p.target = self
             menu.addItem(p)
         }
@@ -192,6 +203,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openPermission() {
         ScreenCapturer.requestPermission()
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+    }
+
+    @objc private func openAccessibility() {
+        KeyTap.requestSwallowPermission()
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
 
     @objc private func openInputMonitoring() {

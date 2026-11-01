@@ -21,6 +21,23 @@ public struct NinjaSnapshot: Codable, Sendable {
     public var currencyById: [String: Double]
 }
 
+extension NinjaPrice {
+    /// Exchange items: poe.ninja only sees completed currency-exchange trades, once an hour. A price resting on
+    /// a trade or two (seen: a rune at 0.5 div from 0.17 div of volume, trading at ~5 ex on the exchange) can be
+    /// wildly off. Uniques: too few listings.
+    public var isThin: Bool {
+        guard let volume else { return true }
+        if category.hasPrefix("Unique") || links != nil { return volume < 5 }
+        return volume < max(0.5, 2 * divine)
+    }
+
+    /// Roughly how many exchange trades the price is based on.
+    public var approxTrades: Int? {
+        guard let volume, divine > 0, !category.hasPrefix("Unique") else { return nil }
+        return Int((volume / divine).rounded())
+    }
+}
+
 extension NinjaSnapshot {
     /// Units of the game's everyday currency per Divine Orb: chaos (PoE 1) or exalted (PoE 2).
     public func smallPerDivine(_ game: Game) -> Double { game == .poe1 ? chaosPerDivine : exaltedPerDivine }
@@ -77,15 +94,38 @@ public actor NinjaClient {
         }
     }
 
-    /// The league poe.ninja currently indexes (softcore, non-Standard), e.g. "Runes of Aldur".
+    /// The current challenge league (softcore, non-Standard), e.g. "Forbidden Rites".
     public func currentLeague() async throws -> String {
-        struct S: Decodable { struct L: Decodable { let name: String; let hardcore: Bool?; let indexed: Bool? }; let economyLeagues: [L] }
-        let data = try await get(URL(string: "\(game.ninjaBase)/api/data/index-state")!)
+        try Self.currentLeague(indexState: try await get(URL(string: "\(game.ninjaBase)/api/data/index-state")!))
+    }
+
+    /// poe.ninja's `indexed` flag doesn't mean current (seen: it marked the previous PoE 2 league), and old leagues
+    /// stay listed while they can still be traded. The newest league is the one with the shortest price history
+    /// (time-machine labels such as "week-8"); without history, poe.ninja's list order, which puts it first.
+    static func currentLeague(indexState data: Data) throws -> String {
+        struct S: Decodable {
+            struct L: Decodable { let name: String; let hardcore: Bool? }
+            struct Snapshot: Decodable { let name: String; let timeMachineLabels: [String]? }
+            let economyLeagues: [L]
+            let snapshotVersions: [Snapshot]?
+        }
         let s = try JSONDecoder().decode(S.self, from: data)
-        // PoE 1's index-state has no hardcore flag: go by name.
-        let softcore = { (l: S.L) in l.hardcore != true && !l.name.hasPrefix("Hardcore") && !l.name.hasPrefix("HC ") }
-        if let l = s.economyLeagues.first(where: { $0.indexed == true && softcore($0) }) { return l.name }
-        if let l = s.economyLeagues.first(where: { softcore($0) && $0.name != "Standard" }) { return l.name }
+        // PoE 1's index-state has no hardcore flag: go by name too.
+        let candidates = s.economyLeagues.filter {
+            $0.hardcore != true && !$0.name.hasPrefix("Hardcore") && !$0.name.hasPrefix("HC ") && $0.name != "Standard"
+        }
+        func days(_ label: String) -> Int {
+            let parts = label.split(separator: "-")
+            guard parts.count == 2, let n = Int(parts[1]) else { return 0 }
+            return parts[0] == "week" ? n * 7 : parts[0] == "day" ? n : 0
+        }
+        var age: [String: Int] = [:]
+        for snap in s.snapshotVersions ?? [] {
+            age[snap.name] = max(age[snap.name] ?? 0, (snap.timeMachineLabels ?? []).map(days).max() ?? 0)
+        }
+        let aged = candidates.filter { age[$0.name] != nil }
+        if let newest = aged.min(by: { age[$0.name]! < age[$1.name]! }) { return newest.name }
+        if let first = candidates.first { return first.name }
         throw PriceError.noData("poe.ninja has no current league")
     }
 

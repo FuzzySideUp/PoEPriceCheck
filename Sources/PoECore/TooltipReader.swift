@@ -32,16 +32,18 @@ public enum TooltipReader {
     }
 
     /// "Forbidden Rites League" in the area overlay -> "Forbidden Rites" (matched against known leagues).
+    /// A screen naming more than one league (the league chooser) says nothing about the one you're in.
     public static func detectLeague(in lines: [OCRLine], known: [String]) -> String? {
+        var found = Set<String>()
         for l in lines {
             let t = TextUtil.clean(l.text)
             guard t.lowercased().hasSuffix(" league") else { continue }
             let name = TextUtil.normalize(String(t.dropLast(7)))
-            if let hit = known.first(where: { TextUtil.normalize($0) == name }) { return hit }
+            if let hit = known.first(where: { TextUtil.normalize($0) == name }) { found.insert(hit); continue }
             if let hit = known.max(by: { TextUtil.similarity(TextUtil.normalize($0), name) < TextUtil.similarity(TextUtil.normalize($1), name) }),
-               TextUtil.similarity(TextUtil.normalize(hit), name) > 0.85 { return hit }
+               TextUtil.similarity(TextUtil.normalize(hit), name) > 0.85 { found.insert(hit) }
         }
-        return nil
+        return found.count == 1 ? found.first : nil
     }
 
     /// Where Vision runs text recognition. The GPU by default: Vision would pick the Neural Engine, but when

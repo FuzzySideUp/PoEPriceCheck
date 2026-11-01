@@ -94,6 +94,7 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 4 * z) {
             HStack(alignment: .firstTextBaseline) {
                 Text(model.format(divine: n.price.divine)).font(font(22, .bold))
+                    .foregroundStyle(n.price.isThin ? Color(red: 1, green: 0.75, blue: 0.4) : .primary)
                 Text("each").font(font(11)).foregroundStyle(.secondary)
                 Spacer()
                 if n.price.divine < 1, n.smallPerDivine > 0 {
@@ -111,6 +112,11 @@ struct PanelView: View {
             let linked = n.price.links.map { "\($0)L · " } ?? ""
             Text("poe.ninja · \(linked)\(n.price.category) · \(vol) · \(PanelModel.age(n.fetched)) old")
                 .font(font(10)).foregroundStyle(.secondary)
+            if n.price.isThin {
+                let basis = n.price.approxTrades.map { $0 <= 1 ? "about one trade" : "about \($0) trades" } ?? "few listings"
+                Text("Thin market: poe.ninja's price rests on \(basis). Check the exchange or trade site before trusting it.")
+                    .font(font(10)).foregroundStyle(Color(red: 1, green: 0.75, blue: 0.4)).fixedSize(horizontal: false, vertical: true)
+            }
             if model.showsLinks { linksPicker }
         }
     }
