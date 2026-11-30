@@ -26,6 +26,8 @@ public final class GameData: @unchecked Sendable {
     public let pseudoStats: [String: TradeStat]     // id -> stat
 
     private var statsByKey: [String: [TradeStat]] = [:]
+    /// "#% chance to X" templates under the key of X, when X has a fixed number in it. At 100% the game shows plain X.
+    private var certainByKey: [String: [(stat: TradeStat, literals: [Double])]] = [:]
     private var keysByLength: [Int: [(key: String, hashes: Int)]] = [:]
     private let baseNamesSorted: [(normalized: String, name: String)]
     private let normalizedBases: [String: String]   // normalized -> real name
@@ -83,6 +85,13 @@ public final class GameData: @unchecked Sendable {
                     keys.append(TextUtil.templateKey(first))
                 }
                 for key in keys where !key.isEmpty { statsByKey[key, default: []].append(s) }
+                for line in Set([text, text.components(separatedBy: "\n")[0]]) where line.hasPrefix(Self.chancePrefix) {
+                    let certain = String(line.dropFirst(Self.chancePrefix.count))
+                    let literals = TextUtil.numbers(in: certain)
+                    if !literals.isEmpty, !certain.contains("#") {
+                        certainByKey[TextUtil.templateKey(certain), default: []].append((s, literals))
+                    }
+                }
             }
         }
         pseudoStats = pseudo
@@ -132,12 +141,22 @@ public final class GameData: @unchecked Sendable {
 
     // MARK: - Stats
 
+    private static let chancePrefix = "#% chance to "
+
+    /// The "#% chance to X" stats for a plain "X" line (a 100% chance). Their fixed numbers must all match, so
+    /// "with a 8 second Cooldown" isn't taken for a stat whose cooldown is another length, or is rolled.
+    private func certain(_ key: String, values: [Double]) -> [TradeStat] {
+        (certainByKey[key] ?? []).filter { $0.literals == values }.map(\.stat)
+    }
+
     /// Maps a tooltip mod line to trade stats. Returns candidates of all types sharing the template;
     /// the caller picks the type (explicit/implicit/...).
     public func matchStat(_ line: String) -> (stats: [TradeStat], values: [Double], score: Double)? {
         let clean = TextUtil.clean(line)
         let values = TextUtil.numbers(in: clean)
         let key = TextUtil.templateKey(clean)
+        let sure = certain(key, values: values)
+        if !sure.isEmpty { return (sure, [100], 1) }
         if let hit = statsByKey[key] { return (hit, values, 1) }
 
         // "reduced" lines are stored as the "increased" stat with a negative value.
@@ -156,7 +175,10 @@ public final class GameData: @unchecked Sendable {
                 if s > (best?.1 ?? 0.84) { best = (k.key, s) }
             }
         }
-        if let (k, s) = best, let hit = statsByKey[k] { return (hit, values, s) }
+        if let (k, s) = best, let hit = statsByKey[k] {
+            let sure = certain(k, values: values)
+            return sure.isEmpty ? (hit, values, s) : (sure, [100], s)
+        }
         return nil
     }
 
