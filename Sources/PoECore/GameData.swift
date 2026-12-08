@@ -21,9 +21,13 @@ public final class GameData: @unchecked Sendable {
     public let game: Game
     public let baseCategories: [String: String]
     public let uniqueBases: [String: [String]]      // unique name -> base types
+    /// Base type -> uniques on it, sorted by name. An unidentified unique shows only its base.
+    public let uniquesByBase: [String: [String]]
     public let gemNames: Set<String>
     public let currencyNames: Set<String>
     public let pseudoStats: [String: TradeStat]     // id -> stat
+    /// Uniques priced by their mods (unique_rules.json, optional): unique name -> rule.
+    public let uniqueRules: [String: UniqueRule]
 
     private var statsByKey: [String: [TradeStat]] = [:]
     /// "#% chance to X" templates under the key of X, when X has a fixed number in it. At 100% the game shows plain X.
@@ -63,6 +67,10 @@ public final class GameData: @unchecked Sendable {
             }
         }
         uniqueBases = uniques
+        var byBase: [String: Set<String>] = [:]
+        for (name, bases) in uniques { for b in bases { byBase[b, default: []].insert(name) } }
+        uniquesByBase = byBase.mapValues { $0.sorted() }
+        uniqueRules = try UniqueRule.load(directory.appendingPathComponent("unique_rules.json"))
         gemNames = gems
         currencyNames = currency
         baseNamesSorted = allTypes.sorted { $0.count > $1.count }.map { (" " + TextUtil.normalize($0) + " ", $0) }
@@ -193,6 +201,7 @@ public final class GameData: @unchecked Sendable {
         case .fractured: typeOrder = ["fractured", "explicit"]
         case .desecrated: typeOrder = ["desecrated", "explicit"]
         case .crafted: typeOrder = ["crafted", "explicit"]
+        case .mutated: typeOrder = ["explicit"]
         }
         for t in typeOrder {
             let ofType = candidates.filter { $0.type == t }

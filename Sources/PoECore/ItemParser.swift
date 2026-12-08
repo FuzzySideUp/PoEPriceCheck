@@ -80,7 +80,8 @@ public struct ItemParser {
             var i = 0
             while i < block.count {
                 let line = block[i]
-                let text = Self.stripRollRanges(TextUtil.clean(line.text))
+                let rawText = TextUtil.clean(line.text)
+                let text = Self.stripRollRanges(rawText)
                 i += 1
                 if text.isEmpty || text == Self.separator { continue }
                 if itemClasses.contains(TextUtil.normalize(text)) { continue }   // "RING", "BODY ARMOUR"…
@@ -94,14 +95,15 @@ public struct ItemParser {
                     item.properties[label] = value
                     continue
                 }
-                if let mod = modLine(text, color: line.color) {
+                if let mod = modLine(text, color: line.color, ranges: Self.rollRanges(rawText)) {
                     mods.append(mod)
                     continue
                 }
                 // Two-line mods (same colour, and the next line isn't a mod on its own)
                 if i < block.count, block[i].color == line.color, data.matchStat(block[i].text) == nil {
-                    let joined = text + "\n" + Self.stripRollRanges(TextUtil.clean(block[i].text))
-                    if let mod = modLine(joined, color: line.color) {
+                    let next = TextUtil.clean(block[i].text)
+                    let joined = text + "\n" + Self.stripRollRanges(next)
+                    if let mod = modLine(joined, color: line.color, ranges: Self.rollRanges(rawText) + Self.rollRanges(next)) {
                         mods.append(mod)
                         i += 1
                         continue
@@ -137,8 +139,14 @@ public struct ItemParser {
     // MARK: - Header
 
     private func parseHeader(_ lines: [OCRLine], into item: inout ParsedItem) {
-        let texts = lines.map { TextUtil.clean($0.text) }.filter { !$0.isEmpty && $0 != Self.separator }
-        guard let first = texts.first else { return }
+        var texts = lines.map { TextUtil.clean($0.text) }.filter { !$0.isEmpty && $0 != Self.separator }
+        guard !texts.isEmpty else { return }
+        // PoE 1 Foulborn uniques: "Foulborn The Infinite Pursuit". Trade knows them by the plain name.
+        if data.game == .poe1, texts[0].lowercased().hasPrefix("foulborn ") {
+            item.foulborn = true
+            texts[0] = String(texts[0].dropFirst("foulborn ".count))
+        }
+        let first = texts[0]
         // A mod line as the "name" means the real header was cut off or missed.
         if data.matchStat(first) != nil, TextUtil.numbers(in: first).count > 0 {
             item.rarity = .unknown
@@ -172,16 +180,30 @@ public struct ItemParser {
            let cat = data.category(forBase: b), !cat.hasPrefix("gem") {
             rarity = data.matchUnique(first) != nil ? .unique : .rare
         }
+        // A unique-coloured header that is just a base with uniques on it: an unidentified unique.
+        var unidUniqueBase: String?
+        if rarity == .unique, texts.count == 1, let b = data.matchBase(first), data.uniquesByBase[b] != nil,
+           data.matchUnique(first) == nil {
+            unidUniqueBase = b
+        }
         // A "rare/unique" header with a single line is almost always something else.
-        if (rarity == .rare || rarity == .unique), texts.count == 1 {
+        if unidUniqueBase == nil, (rarity == .rare || rarity == .unique), texts.count == 1 {
             rarity = data.baseContained(in: first) != nil ? .magic : rarity
         }
         item.rarity = rarity
 
         switch rarity {
+        case .unique where unidUniqueBase != nil:
+            // Which unique it is can't be read; with a single candidate it's that one, else the panel asks.
+            let base = unidUniqueBase!
+            item.baseType = base
+            item.unidentified = true
+            let candidates = data.uniquesByBase[base] ?? []
+            item.name = candidates.count == 1 ? candidates[0] : nil
         case .unique:
             item.name = data.matchUnique(first) ?? Self.titleCase(first)
-            if texts.count >= 2 { item.baseType = data.matchBase(texts[1]) ?? Self.titleCase(texts[1]) }
+            // baseContained: "Synthesised Cobalt Jewel" is listed on trade as "Cobalt Jewel".
+            if texts.count >= 2 { item.baseType = data.matchBase(texts[1]) ?? data.baseContained(in: texts[1]) ?? Self.titleCase(texts[1]) }
             // Name misread but base read fine: pick among the few uniques on that base.
             if data.matchUnique(first) == nil, let base = item.baseType {
                 let norm = TextUtil.normalize(first)
@@ -290,6 +312,23 @@ public struct ItemParser {
         return rollRange.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length), withTemplate: "")
     }
 
+    /// The ranges themselves, in order: "Adds 11(7-11) to 21(17-23)" -> [[7, 11], [17, 23]].
+    static func rollRanges(_ s: String) -> [[Double]] {
+        guard s.contains("(") else { return [] }
+        let ns = s as NSString
+        return rollRange.matches(in: s, range: NSRange(location: 0, length: ns.length)).compactMap { m in
+            let inner = ns.substring(with: m.range).dropFirst().dropLast()
+            // "-30-30" / "35-20" / "+5-+10": split on the dash that follows a digit.
+            guard let dash = inner.indices.dropFirst().first(where: { inner[$0] == "-" && inner[inner.index(before: $0)].isNumber
+                                                                       || inner[$0] == "-" && inner[inner.index(before: $0)] == " " })
+            else { return nil }
+            let a = Double(inner[..<dash].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "+", with: ""))
+            let b = Double(inner[inner.index(after: dash)...].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "+", with: ""))
+            guard let a, let b else { return nil }
+            return [a, b]
+        }
+    }
+
     /// "Armour: 412" -> ("Armour", "412"). Only for known property labels. Tolerates OCR junk before the
     /// label ("emS : Physical Damage: 176-313") and small typos ("Elemental Damace"), returning the real label.
     static func property(_ text: String) -> (String, String)? {
@@ -314,7 +353,7 @@ public struct ItemParser {
         s.split(separator: " ").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
     }
 
-    private func modLine(_ raw: String, color: TextColor) -> ModLine? {
+    private func modLine(_ raw: String, color: TextColor, ranges: [[Double]] = []) -> ModLine? {
         // "GRANTS SKILL: LEVEL 17 PURITY OF FIRE (MAX LEVEL 18)" -> drop the trailing note.
         let text = raw.replacingOccurrences(of: #"\s*\((max level|augmented|implicit|rune|enchant)[^)]*\)\s*$"#,
                                             with: "", options: [.regularExpression, .caseInsensitive])
@@ -324,9 +363,10 @@ public struct ItemParser {
         case .enchant: kind = data.game == .poe1 ? .crafted : .rune
         case .fractured: kind = .fractured
         case .desecrated: kind = .desecrated
+        case .mutated: kind = data.game == .poe1 ? .mutated : .explicit
         default: kind = .explicit
         }
-        return ModLine(text: text, kind: kind, values: TextUtil.numbers(in: text))
+        return ModLine(text: text, kind: kind, values: TextUtil.numbers(in: text), ranges: ranges)
     }
 
     // MARK: - Blocks

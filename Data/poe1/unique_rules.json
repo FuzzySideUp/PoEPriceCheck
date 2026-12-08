@@ -1,0 +1,7 @@
+{
+  "_doc": "Uniques priced by their mods instead of by name only. Key: exact unique name (as in items.json). allImplicits: every implicit on the tooltip becomes a filter. stats: trade stat ids (from stats.json, type prefix included) whose roll or presence changes the price; optional enabled (default true) and weight (default 7). note: why. Add entries with the add-unique-rule skill (.claude/skills/add-unique-rule).",
+  "Rational Doctrine": {
+    "note": "Its four unique mods are fixed (no ranges, no variants). It only drops synthesised (Uber Cortex), so the random synthesised implicits are what changes the price.",
+    "allImplicits": true
+  }
+}

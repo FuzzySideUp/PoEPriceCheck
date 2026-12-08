@@ -38,6 +38,7 @@ cp "$BIN" "$APP/Contents/MacOS/PoEPriceCheck"
 for game in poe1 poe2; do
   mkdir -p "$APP/Contents/Resources/$game"
   cp Data/$game/base_items.json Data/$game/items.json Data/$game/stats.json "$APP/Contents/Resources/$game/"
+  [ -f Data/$game/unique_rules.json ] && cp Data/$game/unique_rules.json "$APP/Contents/Resources/$game/"
 done
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -59,8 +60,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-IDENTITY="$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/ {print $2; exit}')"
+# By SHA-1, not name: Xcode can leave two certificates with the same name, which codesign calls ambiguous.
+# Either one keeps the Screen Recording grant, which is tied to the certificate's name.
+IDENTITY="$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')"
+IDENTITY_NAME="$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/ {print $2; exit}')"
 xattr -cr "$APP"
 codesign --force --sign "${IDENTITY:--}" --identifier "$BUNDLE_ID" --timestamp=none "$APP"
 codesign --verify --verbose=1 "$APP"
-echo "Installed $APP (signed: ${IDENTITY:-ad-hoc})"
+echo "Installed $APP (signed: ${IDENTITY_NAME:-ad-hoc})"

@@ -15,8 +15,15 @@ public struct StatFilter: Identifiable, Sendable, Equatable {
     public var sources: [String]      // tooltip lines that fed this filter
     /// Stats without a number, such as anoints ("Allocates Flip the Script"): searched by id alone.
     public var valueless = false
+    /// Unique mods: the roll's range in trade terms, [worst, best]. The margin is then a share of the range
+    /// (10% of 50-100 = 5 below the roll), which also works for negative rolls (Uul-Netol's -30-30% resistances).
+    public var range: [Double]? = nil
 
     public func minValue(margin: Double) -> Double {
+        if let range, range.count == 2 {
+            let v = rolled - margin * abs(range[1] - range[0])
+            return rolled == rolled.rounded() ? floor(v) : (v * 100).rounded(.down) / 100
+        }
         // Small whole numbers (+2 skill levels, 3 charm slots) aren't shaved: 4 -> 3.6 would mean 3.
         if rolled == rolled.rounded(), abs(rolled) < 10 { return rolled }
         let v = rolled * (1 - margin)
@@ -55,6 +62,10 @@ public struct RareSearch: Sendable, Equatable {
     public var game: Game = .poe2
     /// Human-readable notes about what auto-relaxation changed.
     public var relaxNotes: [String] = []
+    /// Set for uniques priced by stats (Data/<game>/unique_rules.json): searches that unique by name.
+    public var uniqueName: String?
+    /// PoE 1 Foulborn: true = Foulborn copies only, false = none. nil = either.
+    public var mutated: Bool?
 
     public var itemLevelFloor: Int? { itemLevel.map { max(1, $0 - 10) } }
 
@@ -68,14 +79,15 @@ public struct RareSearch: Sendable, Equatable {
             case let .equipment(key): propertyGroups[game.propertyFilterGroup(key), default: [:]][key] = ["min": f.minValue(margin: margin)]
             }
         }
-        var typeFilters: [String: Any] = ["rarity": ["option": "nonunique"]]
-        if let c = category, !useBaseType { typeFilters["category"] = ["option": c] }
+        var typeFilters: [String: Any] = ["rarity": ["option": uniqueName == nil ? "nonunique" : "unique"]]
+        if let c = category, !useBaseType, uniqueName == nil { typeFilters["category"] = ["option": c] }
         if useItemLevel, let floor = itemLevelFloor { typeFilters["ilvl"] = ["min": floor] }
         var filters: [String: Any] = ["type_filters": ["filters": typeFilters]]
         for (group, values) in propertyGroups { filters[group] = ["filters": values] }
         if let links { filters["socket_filters"] = ["filters": ["links": ["min": links]]] }
         var misc: [String: Any] = [:]
         if nonCorruptedOnly { misc["corrupted"] = ["option": "false"] }
+        if let mutated { misc["mutated"] = ["option": mutated ? "true" : "false"] }
         if let tier = unidentifiedTier {
             misc["identified"] = ["option": "false"]
             if game == .poe2 { misc["unidentified_tier"] = ["min": tier] }
@@ -88,6 +100,7 @@ public struct RareSearch: Sendable, Equatable {
             "filters": filters,
         ]
         if (useBaseType || category == nil), let b = baseType { query["type"] = b }
+        if let n = uniqueName { query["name"] = n }
         return ["query": query, "sort": ["price": "asc"]]
     }
 

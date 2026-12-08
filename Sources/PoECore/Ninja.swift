@@ -9,6 +9,8 @@ public struct NinjaPrice: Codable, Sendable, Equatable {
     public var corrupted: Bool
     /// PoE 1 uniques: 5- or 6-link variant (nil = fewer links).
     public var links: Int? = nil
+    /// Inventory art URL (uniques), for telling unidentified uniques apart.
+    public var icon: String? = nil
 }
 
 public struct NinjaSnapshot: Codable, Sendable {
@@ -19,6 +21,11 @@ public struct NinjaSnapshot: Codable, Sendable {
     public var prices: [NinjaPrice]
     /// trade currency id ("exalted", "chaos", ...) -> divine value
     public var currencyById: [String: Double]
+    /// Bumped when a snapshot gains fields: an older cache is refetched at once instead of after maxAge.
+    public var format: Int? = NinjaSnapshot.currentFormat
+
+    /// 2: unique icons.
+    public static let currentFormat = 2
 }
 
 extension NinjaPrice {
@@ -74,7 +81,8 @@ public actor NinjaClient {
 
     /// Returns a fresh-enough snapshot for the league, fetching if needed.
     public func ensure(league: String) async throws -> NinjaSnapshot {
-        if let s = snapshot, s.league == league, Date().timeIntervalSince(s.fetched) < maxAge { return s }
+        if let s = snapshot, s.league == league, s.format == NinjaSnapshot.currentFormat,
+           Date().timeIntervalSince(s.fetched) < maxAge { return s }
         if let t = refreshTask { return try await t.value }
         let task = Task { try await self.fetchAll(league: league) }
         refreshTask = task
@@ -179,6 +187,7 @@ public actor NinjaClient {
                 let chaosValue: Double?          // PoE 1
                 let divineValue: Double?         // PoE 1
                 let listingCount: Double?; let category: String?; let corrupted: Bool?; let links: Int?
+                let icon: String?
             }
             let lines: [Line]
         }
@@ -232,7 +241,7 @@ public actor NinjaClient {
                 else if let d = l.divineValue ?? l.primaryValue { divine = d }
                 else { continue }
                 prices.append(NinjaPrice(name: l.name, baseType: l.baseType, divine: divine, volume: l.listingCount,
-                                         category: type, corrupted: l.corrupted ?? false, links: l.links))
+                                         category: type, corrupted: l.corrupted ?? false, links: l.links, icon: l.icon))
             }
         }
         guard !prices.isEmpty else { throw PriceError.noData("poe.ninja returned no prices for \(league)") }
