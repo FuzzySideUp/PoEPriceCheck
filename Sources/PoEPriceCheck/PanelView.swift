@@ -40,7 +40,7 @@ struct PanelView: View {
             VStack(alignment: .leading, spacing: 2 * z) {
                 if let item = model.item {
                     Text(item.name ?? item.baseType ?? "Unknown item").font(font(16, .semibold)).foregroundStyle(rarityColor)
-                    if let b = item.baseType, b != item.name {
+                    if let b = item.baseType, let n = item.name, b != n {
                         Text(b).font(font(13)).foregroundStyle(rarityColor.opacity(0.85))
                     }
                     let bits = [item.itemLevel.map { "iLvl \($0)" }, item.stackSize.map { "Stack \($0)" },
@@ -72,6 +72,7 @@ struct PanelView: View {
                 Text(model.status).font(font(12)).foregroundStyle(.secondary)
             }
         }
+        if !model.uniqueChoices.isEmpty { uniquePicker }
         if let n = model.ninja { ninjaSection(n) }
         if model.search != nil { rareSection }
         if model.ninja == nil, model.search == nil, model.showsLinks, model.result != nil || model.searching { linksPicker }
@@ -112,12 +113,49 @@ struct PanelView: View {
             let linked = n.price.links.map { "\($0)L · " } ?? ""
             Text("poe.ninja · \(linked)\(n.price.category) · \(vol) · \(PanelModel.age(n.fetched)) old")
                 .font(font(10)).foregroundStyle(.secondary)
+            if let note = n.note {
+                Text(note).font(font(10)).foregroundStyle(.secondary)
+            }
             if n.price.isThin {
                 let basis = n.price.approxTrades.map { $0 <= 1 ? "about one trade" : "about \($0) trades" } ?? "few listings"
                 Text("Thin market: poe.ninja's price rests on \(basis). Check the exchange or trade site before trusting it.")
                     .font(font(10)).foregroundStyle(Color(red: 1, green: 0.75, blue: 0.4)).fixedSize(horizontal: false, vertical: true)
             }
             if model.showsLinks { linksPicker }
+        }
+    }
+
+    /// Unidentified unique on a shared base: the tooltip can't say which, the inventory art can.
+    private var uniquePicker: some View {
+        VStack(alignment: .leading, spacing: 4 * z) {
+            Text("Unidentified — which one is it? Match the art in your inventory.").font(font(12, .medium))
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2 * z) {
+                    ForEach(model.uniqueChoices) { c in
+                        Button { model.onPickUnique?(c.name) } label: {
+                            HStack(spacing: 8 * z) {
+                                AsyncImage(url: c.price?.icon.flatMap(URL.init(string:))) { img in
+                                    img.resizable().scaledToFit()
+                                } placeholder: {
+                                    RoundedRectangle(cornerRadius: 3 * z).fill(Color.white.opacity(0.05))
+                                }
+                                .frame(width: 36 * z, height: 36 * z)
+                                Text(c.name).font(font(12)).foregroundStyle(rarityColor)
+                                Spacer()
+                                Text(c.price.map { model.format(divine: $0.divine) } ?? "—").font(font(11))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 2 * z).padding(.horizontal, 4 * z)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            // Fixed height: the panel sizes to its content and a ScrollView has no natural height of its own.
+            .frame(height: CGFloat(min(model.uniqueChoices.count, 8)) * 42 * z)
+            Text("Prices: poe.ninja, identified copies.").font(font(10)).foregroundStyle(.secondary)
         }
     }
 

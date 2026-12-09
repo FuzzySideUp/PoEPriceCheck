@@ -57,6 +57,7 @@ final class PriceCheckController {
         model.onSearch = { [weak self] s in self?.runRareSearch(s, autoRelax: false) }
         model.onTradeSearch = { [weak self] in self?.runNameSearch() }
         model.onLinksChanged = { [weak self] in self?.linksChanged() }
+        model.onPickUnique = { [weak self] name in self?.pickUnique(name) }
         model.onOpenPermissionSettings = {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
         }
@@ -302,7 +303,9 @@ final class PriceCheckController {
     private func isConfident(_ item: ParsedItem) async -> Bool {
         switch item.rarity {
         case .unknown: return false
-        case .unique: return item.name.map { data.uniqueBases[$0] != nil } ?? false
+        case .unique:
+            if item.unidentified, item.name == nil { return item.baseType.map { data.uniquesByBase[$0] != nil } ?? false }
+            return item.name.map { data.uniqueBases[$0] != nil } ?? false
         case .rare, .magic, .normal: return item.baseType.map { data.category(forBase: $0) != nil } ?? false
         case .currency, .gem:
             guard let n = item.name else { return false }
@@ -343,6 +346,32 @@ final class PriceCheckController {
                 model.search = RareQueryBuilder(data: data, margin: Settings.margin, status: Settings.status).build(item)
             }
             if let s = model.search { runRareSearch(s, autoRelax: true) }
+        case .unique where item.unidentified && item.name == nil:
+            // Several uniques share this base and the tooltip doesn't say which: let the user pick by its art.
+            let base = item.baseType ?? ""
+            var choices: [UniqueChoice] = []
+            for name in data.uniquesByBase[base] ?? [] {
+                choices.append(UniqueChoice(name: name, price: await ninja.lookup(name: name, baseType: base, corrupted: item.corrupted)))
+            }
+            model.uniqueChoices = choices.sorted { ($0.price?.divine ?? -1) > ($1.price?.divine ?? -1) }
+            Log.info("unidentified \(base): \(choices.count) candidate uniques")
+            model.phase = .done
+        case .unique where item.unidentified:
+            await priceUnidentifiedUnique(item)
+        case .unique where UniqueQueryBuilder(data: data).applies(to: item):
+            // poe.ninja has one price per unique (and per Foulborn variant); this copy's rolls set its own.
+            let name = item.name!
+            let rule = data.uniqueRules[name]
+            var s = UniqueQueryBuilder(data: data, margin: Settings.margin, status: Settings.status).build(item, rule: rule)
+            s.links = model.links
+            Log.info("unique \(item.foulborn ? "Foulborn " : "")\(name)\(rule == nil ? "" : " (rule)"): \(s.filters.count) stat filters")
+            if let snap, let p = await ninja.lookup(name: (item.foulborn ? "Foulborn " : "") + name, baseType: item.baseType,
+                                                     corrupted: item.corrupted, links: model.links) {
+                model.ninja = NinjaInfo(price: p, smallPerDivine: snap.smallPerDivine(game), stack: nil, fetched: snap.fetched,
+                                        note: "One price for every roll\(item.foulborn ? " and mutation" : ""). Rolls searched below.")
+            }
+            model.search = s
+            runRareSearch(s, autoRelax: true)
         default:
             let name = item.name ?? item.baseType ?? ""
             if let p = await ninja.lookup(name: name, baseType: item.rarity == .unique ? item.baseType : nil, corrupted: item.corrupted),
@@ -358,6 +387,32 @@ final class PriceCheckController {
                 runNameSearch()
             }
         }
+    }
+
+    /// The user picked which unique an unidentified item is.
+    private func pickUnique(_ name: String) {
+        guard var item = model.item else { return }
+        item.name = name
+        model.item = item
+        model.uniqueChoices = []
+        model.result = nil
+        model.phase = .pricing
+        model.status = "Fetching prices…"
+        Log.info("picked unique \(name)")
+        Task { await priceUnidentifiedUnique(item) }
+    }
+
+    /// Unidentified unique: poe.ninja's (identified) price as a guide, and unidentified listings on trade.
+    private func priceUnidentifiedUnique(_ item: ParsedItem) async {
+        let name = item.name ?? ""
+        if let snap = await ninja.snapshot,
+           let p = await ninja.lookup(name: name, baseType: item.baseType, corrupted: item.corrupted, links: model.links) {
+            model.ninja = NinjaInfo(price: p, smallPerDivine: snap.smallPerDivine(game), stack: nil, fetched: snap.fetched,
+                                    note: "Identified copies. Unidentified listings below.")
+        }
+        model.canTradeSearch = true
+        model.status = "Searching unidentified listings…"
+        runNameSearch()
     }
 
     private func rates() async -> [String: Double] {
@@ -403,7 +458,8 @@ final class PriceCheckController {
                     name: isUnique ? item.name : nil,
                     type: isUnique ? item.baseType : (item.baseType ?? item.name),
                     gemLevel: item.rarity == .gem ? item.gemLevel : nil,
-                    corrupted: item.corrupted, links: model.links, league: league, status: Settings.status,
+                    corrupted: item.corrupted, links: model.links,
+                    identified: isUnique && item.unidentified ? false : nil, league: league, status: Settings.status,
                     currencyRates: await rates())
                 Log.info("name search: total=\(r.total) prices=\(r.listings.prefix(5).map { "\(StatFilter.fmt($0.amount)) \($0.currency)" })")
                 model.result = r
@@ -421,6 +477,12 @@ final class PriceCheckController {
         guard let item = model.item else { return }
         if model.search != nil {
             model.search?.links = model.links
+            return
+        }
+        if item.rarity == .unique, item.unidentified {
+            guard item.name != nil else { return }      // still picking
+            model.result = nil
+            Task { await priceUnidentifiedUnique(item) }
             return
         }
         Task {

@@ -64,9 +64,12 @@ public actor TradeClient {
     }
 
     /// Plain search by unique name / base type (uniques, gems, anything poe.ninja lacks).
-    public func priceByName(name: String?, type: String?, gemLevel: Int?, corrupted: Bool, links: Int? = nil, league: String,
+    /// `identified`: nil = either, false = unidentified listings only.
+    public func priceByName(name: String?, type: String?, gemLevel: Int?, corrupted: Bool, links: Int? = nil,
+                            identified: Bool? = nil, league: String,
                             status: String, currencyRates: [String: Double]) async throws -> TradeResult {
         var misc: [String: Any] = ["corrupted": ["option": corrupted ? "true" : "false"]]
+        if let identified { misc["identified"] = ["option": identified ? "true" : "false"] }
         if let g = gemLevel { misc["gem_level"] = ["min": g] }
         var filters: [String: Any] = ["misc_filters": ["filters": misc]]
         if let links { filters["socket_filters"] = ["filters": ["links": ["min": links]]] }

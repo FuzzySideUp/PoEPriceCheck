@@ -7,7 +7,7 @@ public enum Rarity: String, Codable, Sendable {
 
 /// Text colours used in PoE 2 tooltips. OCR'd lines are classified to the nearest one.
 public enum TextColor: String, Codable, Sendable, CaseIterable {
-    case white, grey, magic, rare, unique, currency, gem, corrupted, enchant, fractured, desecrated, other
+    case white, grey, magic, rare, unique, currency, gem, corrupted, enchant, fractured, desecrated, mutated, other
 
     /// Reference RGB values (0-255) as rendered by the game.
     var reference: [(Double, Double, Double)] {
@@ -23,6 +23,7 @@ public enum TextColor: String, Codable, Sendable, CaseIterable {
         case .enchant: return [(184, 218, 242)]
         case .fractured: return [(162, 145, 98)]
         case .desecrated: return [(200, 120, 220)]
+        case .mutated: return [(193, 30, 127)]
         case .other: return []
         }
     }
@@ -41,6 +42,7 @@ public enum TextColor: String, Codable, Sendable, CaseIterable {
                 (.rare, (255, 230, 114)), (.unique, (255, 124, 49)), (.unique, (255, 159, 83)),
                 (.magic, (155, 152, 255)), (.corrupted, (255, 20, 22)), (.gem, (43, 255, 244)),
                 (.desecrated, (232, 139, 255)), (.currency, (255, 240, 200)),
+                (.mutated, (255, 40, 168)),          // PoE 1 Foulborn mod, measured (193, 30, 127)
             ]
             var best = TextColor.other, bestDist = Double.infinity
             for (c, ref) in refs {
@@ -77,17 +79,23 @@ public struct OCRLine: Codable, Sendable, Equatable {
 
 public enum ModKind: String, Codable, Sendable {
     case explicit, implicit, rune, enchant, fractured, desecrated, crafted
+    /// PoE 1 Foulborn unique mod (replaces one of the unique's own mods); searched as an explicit.
+    case mutated
 }
 
 public struct ModLine: Codable, Sendable, Equatable {
     public var text: String
     public var kind: ModKind
     public var values: [Double]
+    /// Roll ranges the advanced view shows, one [from, to] per value: "53(50-100)%" -> [[50, 100]].
+    /// Empty when the tooltip shows none (fixed values, or advanced mod descriptions off).
+    public var ranges: [[Double]] = []
 
-    public init(text: String, kind: ModKind, values: [Double]) {
+    public init(text: String, kind: ModKind, values: [Double], ranges: [[Double]] = []) {
         self.text = text
         self.kind = kind
         self.values = values
+        self.ranges = ranges
     }
 }
 
@@ -103,6 +111,8 @@ public struct ParsedItem: Codable, Sendable {
     public var gemLevel: Int?
     public var corrupted = false
     public var unidentified = false
+    /// PoE 1 Foulborn unique ("Foulborn The Infinite Pursuit"): one of its mods is mutated.
+    public var foulborn = false
     public var properties: [String: String] = [:]
     public var mods: [ModLine] = []
     public var rawLines: [String] = []

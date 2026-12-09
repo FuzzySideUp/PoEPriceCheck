@@ -8,6 +8,15 @@ struct NinjaInfo {
     var smallPerDivine: Double
     var stack: Int?
     var fetched: Date
+    /// Caveat shown under the price ("identified copies").
+    var note: String? = nil
+}
+
+/// One unique an unidentified item could be (its base has several).
+struct UniqueChoice: Identifiable {
+    var name: String
+    var price: NinjaPrice?
+    var id: String { name }
 }
 
 @MainActor
@@ -36,6 +45,8 @@ final class PanelModel: ObservableObject {
     @Published var gameReason = ""
     /// PoE 1 linked sockets picked by the user (OCR can't see sockets): nil, 5 or 6.
     @Published var links: Int?
+    /// Unidentified unique on a base with several uniques: the user picks which one it is.
+    @Published var uniqueChoices: [UniqueChoice] = []
 
     /// Sockets matter for body armours and two-handed weapons, the only items with 5-6 links.
     var showsLinks: Bool {
@@ -47,6 +58,7 @@ final class PanelModel: ObservableObject {
     var onSearch: ((RareSearch) -> Void)?
     var onTradeSearch: (() -> Void)?
     var onLinksChanged: (() -> Void)?
+    var onPickUnique: ((String) -> Void)?
     var onOpenURL: ((URL) -> Void)?
     var onClose: (() -> Void)?
     var onOpenPermissionSettings: (() -> Void)?
@@ -56,7 +68,7 @@ final class PanelModel: ObservableObject {
         status = "Reading tooltip…"
         item = nil; ninja = nil; search = nil; result = nil; lastRunSearch = nil
         searching = false; dirty = false; error = nil; ocrLines = []; showOCR = false
-        canTradeSearch = false; needsPermission = false; links = nil
+        canTradeSearch = false; needsPermission = false; links = nil; uniqueChoices = []
     }
 
     func fail(_ message: String) {
